@@ -69,7 +69,7 @@ h1{font:400 34px/1.05 Shrikhand,Georgia,serif;margin:0}
 <form id="f" autocomplete="off"><input id="g" type="text" placeholder="Şarkı ya da sanatçı ara" aria-label="Tahminin" enterkeyhint="done"><div id="sug"></div>
 <div class="row"><button type="button" id="skip">Geç</button><button class="go" id="send">Tahmin et</button></div></form>
 <p id="msg" role="status"></p>
-<section id="end" hidden><p id="eT"></p><h2 id="eS"></h2><p id="eA"></p><p id="eL" hidden><a id="eU" rel="noopener" target="_blank">Apple Music'te aç</a></p><div class="row"><button type="button" id="copy">Sonucu kopyala</button><button type="button" class="go" id="next">Sıradaki şarkı</button></div></section>
+<section id="end" hidden><p id="eT"></p><h2 id="eS"></h2><p id="eA"></p><p id="eL" hidden><a id="eU" rel="noopener" target="_blank"></a></p><div class="row"><button type="button" id="copy">Sonucu kopyala</button><button type="button" class="go" id="next">Sıradaki şarkı</button></div></section>
 <style>
 #set{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:22px;border-top:2px solid #0c8b87;padding-top:16px}#set label{font-size:14px;font-weight:500}#set select,#set input{display:block;width:100%;margin-top:4px;padding:0 10px}#set input{accent-color:var(--pink);padding:0;border:0;background:none}
 #how{font-size:15px;margin:18px 0 0}
@@ -221,19 +221,29 @@ async function deal(set,tries=0){
   render();
  }catch(e){if(my!==turn)return;
   if(S.mode==='own'){own=own.filter(s=>s!==cur);const n=cur.t;await deal();$('msg').textContent=`"${n}" dosyası açılamadı, listeden çıkardım.`}
-  else if(tries<5)deal(null,tries+1);else{S.mode='clue';await deal();$('msg').textContent='Önizlemelere ulaşılamadı, ipuçlarıyla devam ediyoruz.'}}
+  else if(tries<5&&e.message!=='ağ')deal(null,tries+1);else{S.mode='clue';await deal();$('msg').textContent='Şarkılara ulaşılamadı, şimdilik ipuçlarıyla devam. Tekrar denemek için "Şarkıyı dinle"ye dokun.'}}
 }
-// Barındırılan sürüm: iTunes Search API önizlemeleri. Artifact içinde engellidir.
+// Barındırılan sürüm: önce iTunes, olmazsa Deezer önizlemeleri. Artifact içinde engellidir.
+// iTunes adresine media=music ekleme: Apple, iPhone'da o isteği Müzik uygulamasına yönlendiriyor.
 let jn=0;
-const jsonp=q=>new Promise((ok,no)=>{const n='kasetcb'+jn++,s=document.createElement('script'),end=()=>{clearTimeout(t);s.remove();window[n]=()=>{}},t=setTimeout(()=>{end();no(Error('zaman'))},9000);
- window[n]=d=>{end();ok(d)};s.onerror=()=>{end();no(Error('ağ'))};s.src='https://itunes.apple.com/search?country=TR&media=music&entity=song&limit=25&callback='+n+'&term='+encodeURIComponent(q);document.head.append(s)});
+const jsonp=url=>new Promise((ok,no)=>{const n='kasetcb'+jn++,s=document.createElement('script'),end=()=>{clearTimeout(t);s.remove();window[n]=()=>{}},t=setTimeout(()=>{end();no(Error('ağ'))},7000);
+ window[n]=d=>{end();ok(d)};s.onerror=()=>{end();no(Error('ağ'))};s.src=url+'&callback='+n;document.head.append(s)});
+const SRC=[
+ {n:'Apple Music',u:q=>'https://itunes.apple.com/search?country=TR&entity=song&limit=25&term='+q,
+  m:d=>(d.results||[]).map(r=>({t:r.trackName||'',a:r.artistName||'',al:r.collectionName||'',p:r.previewUrl,l:r.trackViewUrl}))},
+ {n:'Deezer',u:q=>'https://api.deezer.com/search?output=jsonp&limit=25&q='+q,
+  m:d=>(d.data||[]).map(r=>({t:r.title||'',a:r.artist?.name||'',al:r.album?.title||'',p:r.preview,l:r.link}))}];
 async function online(s){
- const d=await jsonp(s.a+' '+s.t),t=norm(s.t),a=norm(s.a).split(' ')[0];
- const ok=d.results.filter(r=>r.previewUrl&&norm(r.trackName).startsWith(t)&&norm(r.artistName).includes(a)&&!/karaoke|remix|cover|live|canlı|akustik|enstr/i.test(r.trackName+r.collectionName));
- const r=ok.find(r=>norm(r.trackName)===t)||ok[0];if(!r)throw Error('yok');
- if(s===cur)tag=r.trackViewUrl;
- try{const x=await fetch(r.previewUrl);if(!x.ok)throw 0;return await ac().decodeAudioData(await x.arrayBuffer())}
- catch(e){const el=new Audio(r.previewUrl);el.preload='auto';return{el}}
+ const t=norm(s.t),a=norm(s.a).split(' ')[0];let reached=false;
+ for(const src of SRC){
+  let L;try{L=src.m(await jsonp(src.u(encodeURIComponent(s.a+' '+s.t))));reached=true}catch(e){continue}
+  const ok=L.filter(r=>r.p&&norm(r.t).startsWith(t)&&norm(r.a).includes(a)&&!/karaoke|remix|cover|live|canlı|akustik|enstr/i.test(r.t+' '+r.al)),r=ok.find(r=>norm(r.t)===t)||ok[0];
+  if(!r)continue;
+  if(s===cur)tag={l:r.l,n:src.n};
+  try{const x=await fetch(r.p);if(!x.ok)throw 0;return await ac().decodeAudioData(await x.arrayBuffer())}
+  catch(e){const el=new Audio(r.p);el.preload='auto';return{el}}
+ }
+ throw Error(reached?'yok':'ağ');
 }
 $('play').onclick=()=>{
  if(!buf)return;stop();const n=over?15:LEN[step];
@@ -252,7 +262,7 @@ function finish(win){
  over=true;stop();log[step]=win?'k':'x';
  if(win){S.pts+=PT[step];S.str++;S.best=Math.max(S.best,S.str)}else S.str=0;save();
  $('eT').textContent=win?`Bildin! +${PT[step]} puan`:'Bu sefer olmadı. Doğru cevap:';$('eS').textContent=cur.t;$('eA').textContent=cur.a;
- $('eL').hidden=!tag;if(tag&&/^https:/.test(tag))$('eU').href=tag;
+ const lk=tag&&/^https:/.test(tag.l||'');$('eL').hidden=!lk;if(lk){$('eU').href=tag.l;$('eU').textContent=tag.n+' sayfasını aç'}
  $('copy').textContent='Sonucu kopyala';$('msg').textContent='';render();$('end').scrollIntoView({block:'nearest'});
 }
 function miss(t){log[step]='x';if(step===4)return finish(false);step++;$('g').value='';pick=null;$('sug').replaceChildren();$('msg').textContent=t;render()}
@@ -279,9 +289,9 @@ $('vol').value=S.vol;$('vol').oninput=()=>{S.vol=$('vol').value;save();if(gain)g
 const hot=window.claude?.hot;
 hot?.snapshot?.(()=>({k:cur&&S.mode==='clue'?key(cur):null,step,log,over,seen}));
 const boot=async d=>{
- d=d||{};seen=d.seen||[];const s=d.k&&base.find(s=>key(s)===d.k);
+ d=d||{};if(!/claude/.test(location.hostname)&&!window.claude){net=true;S.mode='net'}
+ seen=d.seen||[];const s=d.k&&base.find(s=>key(s)===d.k);
  if(s&&S.mode==='clue'&&!d.over){await deal(s);step=d.step;log=d.log;render()}else await deal();
- if(!/claude/.test(location.hostname)&&!window.claude)jsonp('Tarkan').then(r=>{if(!r.results?.length)return;net=true;if(S.mode==='clue'&&!step&&!over){S.mode='net';deal()}else render()}).catch(()=>{});
 };
 hot?.ready?hot.ready(boot):boot(hot?.data);
 document.fonts?.ready.then(render);
